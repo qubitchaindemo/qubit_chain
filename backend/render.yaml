@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: qubit-chain-api
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: BSC_RPC_URL
+        sync: false
+      - key: BSC20_CONTRACT_ADDRESS
+        sync: false
+      - key: PROJECT_BSC_RECEIVE_ADDRESS
+        sync: false
+      - key: MIN_PAYMENT_AMOUNT
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: qubit-chain-db
+          property: connectionString

@@ -1,0 +1,11 @@
+# Vercel Serverless Functions用の最小限の依存関係
+# これはbackend/requirements.txtを参照するか、シンボリックリンクを使用
+fastapi>=0.104.1
+pydantic>=2.10.0
+pydantic-settings>=2.6.0
+sqlalchemy>=2.0.23
+web3>=6.11.3
+eth-abi>=4.1.0
+python-dotenv>=1.0.0
+mangum>=0.17.0
+
