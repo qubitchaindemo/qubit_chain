@@ -129,28 +129,40 @@ qubit-chain/
 4. Configure environment variables:
    Create a `.env` file in the `backend/` directory (or copy from `.env.example`):
    ```env
-   # === BSC RPC (public endpoint OK) ===
+   # === BSC RPC Configuration ===
+   # Public endpoint is fine for development/testing
    BSC_RPC_URL=https://bsc-dataseed.binance.org/
    
-   # === BSC20 トークンコントラクトアドレス ===
-   # テスト用: USDT on BSC (または任意の既存ERC20/BEP20)
+   # === BSC20 Token Contract Address ===
+   # Test token: USDT on BSC (or any existing ERC20/BEP20 token)
    BSC20_CONTRACT_ADDRESS=0x55d398326f99059fF775485246999027B3197955
    
-   # === プロジェクトが受け取るBSCアドレス ===
-   # あなたのウォレットアドレス（ダミーでも起動します）
+   # === Project BSC Receive Address ===
+   # Your wallet address (dummy address works for demo, but payment verification will fail)
    PROJECT_BSC_RECEIVE_ADDRESS=0x1111111111111111111111111111111111111111
    
-   # === 最低支払い量（wei単位、0.1トークン） ===
+   # === Minimum Payment Amount ===
+   # In wei units (18 decimals). Example: 0.1 token = 100000000000000000
    MIN_PAYMENT_AMOUNT=100000000000000000
    
-   # === DB path ===
+   # === Database Configuration ===
+   # SQLite for development, PostgreSQL for production
    DATABASE_URL=sqlite:///./qubit_chain.db
+   
+   # === Logging Configuration (Optional) ===
+   # Log level: DEBUG, INFO, WARNING, ERROR, CRITICAL
+   LOG_LEVEL=INFO
+   
+   # === Frontend URLs for CORS (Optional) ===
+   # Comma-separated list of allowed origins
+   FRONTEND_URLS=http://localhost:5173,https://your-domain.com
    ```
 
-   **最小設定（すぐ動かしたい場合）:**
-   - `backend/.env.example` を `backend/.env` にコピーすればそのまま動きます
-   - `PROJECT_BSC_RECEIVE_ADDRESS` はダミーでも起動可能（実際のBSC20検証は失敗しますが、デモには十分）
-   - 実際にBSC20検証を動かすには、あなたのBSCアドレスを `PROJECT_BSC_RECEIVE_ADDRESS` に設定してください
+   **Quick Start Configuration:**
+   - Copy `backend/.env.example` to `backend/.env` to get started quickly
+   - `PROJECT_BSC_RECEIVE_ADDRESS` can be a dummy address for demos (payment verification will fail, but sufficient for testing)
+   - To enable real BSC20 verification, set your actual BSC address in `PROJECT_BSC_RECEIVE_ADDRESS`
+   - For production, use PostgreSQL: `DATABASE_URL=postgresql://user:password@host:port/database`
 
 5. Run the backend server:
    ```bash
@@ -273,10 +285,45 @@ Alternatively, use public Lightning Network APIs or data sources like:
 
 ## API Endpoints
 
+### Core Endpoints
+
 - `POST /api/optimize-route` - Submit optimization request
-- `GET /api/jobs/{job_id}` - Get job status
-- `GET /api/blocks` - Get blockchain
+  - Rate limit: 10 requests/minute per IP
+  - Validates input, verifies payment, and returns optimized route
+  - Prevents duplicate transaction hash usage
+
+- `GET /api/jobs/{job_id}` - Get job status by ID
+  - Rate limit: 30 requests/minute per IP
+  - Returns job status, route, fees, and error messages if any
+
+- `GET /api/blocks` - Get the current blockchain
+  - Rate limit: 30 requests/minute per IP
+  - Returns all blocks with automatic chain validation
+
+- `GET /api/blocks/stats` - Get blockchain statistics
+  - Rate limit: 30 requests/minute per IP
+  - Returns chain length, transaction count, and validation status
+
 - `GET /api/config/public` - Get public configuration
+  - Rate limit: 60 requests/minute per IP
+  - Returns payment address, minimum amount, and token information
+
+### Monitoring Endpoints
+
+- `GET /api/health` - Health check endpoint
+  - No rate limit (for monitoring systems)
+  - Returns service status, database connectivity, and blockchain integrity
+  - HTTP 200 if healthy, 503 if degraded
+
+- `GET /` - API information
+  - Returns API version and available endpoints
+
+### API Documentation
+
+- `GET /docs` - Interactive API documentation (Swagger UI)
+- `GET /redoc` - Alternative API documentation (ReDoc)
+
+All endpoints return JSON responses and include appropriate HTTP status codes.
 
 ## Technical Details
 
@@ -321,14 +368,29 @@ The system uses web3.py to interact with Binance Smart Chain:
 ### Database Schema
 
 **optimization_jobs**: Stores all optimization requests and their results
-- Job status (pending, running, succeeded, failed)
-- Request parameters (invoice, nodes, amount)
-- Results (route, fees, error messages)
-- Timestamps for tracking
+- `id` (String, Primary Key): Unique job identifier (UUID)
+- `status` (String): Job status (pending, running, succeeded, failed)
+- `ln_invoice` (Text): Lightning Network invoice
+- `amount_sats` (Integer): Payment amount in satoshis
+- `source_node` (String): Source Lightning Network node
+- `target_node` (String): Target Lightning Network node
+- `bsc_tx_hash` (String): BSC transaction hash (indexed for duplicate detection)
+- `route` (JSON): Optimized route as list of node IDs
+- `total_fee_sats` (Integer): Total fees for the route
+- `error_message` (Text): Error message if job failed
+- `created_at` (DateTime): Job creation timestamp
+- `updated_at` (DateTime): Last update timestamp
 
 **blocks**: Stores Qubit Chain blockchain blocks
-- Block metadata (index, hash, nonce, timestamp)
-- Serialized transaction data (JSON)
+- `id` (Integer, Primary Key): Auto-incrementing block ID
+- `index` (Integer): Block index in the chain
+- `timestamp` (DateTime): Block creation timestamp
+- `transactions` (JSON): List of transaction objects
+- `prev_hash` (String): Previous block's hash
+- `nonce` (Integer): Proof-of-work nonce
+- `hash` (String, Unique): Block hash (SHA-256)
+
+**Indexes**: The `bsc_tx_hash` field should be indexed for efficient duplicate detection.
 
 ### Database Options
 
@@ -386,6 +448,68 @@ See `SIMPLE_DEPLOYMENT.md` and `RECOMMENDED_DEPLOYMENT.md` for detailed instruct
 
 All deployment methods are fully documented and require minimal configuration.
 
+## Security Features
+
+Qubit Chain implements multiple security measures to protect against common attacks and ensure system reliability:
+
+### Input Validation and Sanitization
+
+- **Transaction Hash Validation**: Validates BSC transaction hash format (64 hex characters)
+- **Address Validation**: Validates BSC/Ethereum address format with checksum verification
+- **Amount Validation**: Ensures payment amounts are within reasonable bounds (1 to 2.1M BTC in satoshis)
+- **Node ID Validation**: Validates Lightning Network node identifiers
+- **String Sanitization**: Removes control characters and enforces length limits to prevent injection attacks
+
+### Rate Limiting
+
+- **Per-IP Rate Limits**: Prevents abuse and DoS attacks
+  - Optimization requests: 10 per minute per IP
+  - Job status queries: 30 per minute per IP
+  - Blockchain queries: 30 per minute per IP
+  - Public config: 60 per minute per IP
+- **Configurable Limits**: Rate limits can be adjusted via environment variables
+
+### Replay Attack Prevention
+
+- **Duplicate Transaction Detection**: Each BSC transaction hash can only be used once
+- **Database-Level Enforcement**: Prevents the same payment from being reused for multiple optimizations
+- **Automatic Rejection**: Duplicate transaction attempts are immediately rejected with clear error messages
+
+### Blockchain Integrity
+
+- **Chain Validation**: Automatic validation of blockchain integrity on startup
+- **Block Verification**: Each block's hash, previous hash, and proof-of-work are verified
+- **Genesis Block Validation**: Ensures the genesis block meets all requirements
+- **Continuous Monitoring**: Health check endpoint monitors blockchain validity
+
+### Error Handling and Logging
+
+- **Structured Logging**: JSON-formatted logs for easy parsing and analysis
+- **Comprehensive Error Handling**: All exceptions are caught and logged with context
+- **Security Event Logging**: Failed authentication attempts, invalid inputs, and suspicious activities are logged
+- **No Information Leakage**: Error messages don't expose internal system details
+
+### Payment Verification Security
+
+- **Transaction Status Check**: Verifies transactions were successful before processing
+- **Address Matching**: Case-insensitive but secure address comparison
+- **Minimum Amount Enforcement**: Prevents spam and ensures economic sustainability
+- **Network Error Handling**: Graceful degradation when BSC RPC is unavailable
+
+### API Security
+
+- **CORS Configuration**: Restrictive CORS policy with configurable allowed origins
+- **Request Validation**: Pydantic models ensure type safety and validation
+- **Health Monitoring**: `/api/health` endpoint for monitoring service availability
+- **Graceful Degradation**: System continues operating even if optional services fail
+
+### Best Practices
+
+- **SQL Injection Prevention**: SQLAlchemy ORM prevents SQL injection attacks
+- **Type Safety**: Type hints throughout the codebase
+- **Environment Variables**: Sensitive configuration via environment variables, not hardcoded
+- **Database Connection Pooling**: Efficient database connection management
+
 ## Future Enhancements
 
 Potential improvements and extensions:
@@ -394,10 +518,12 @@ Potential improvements and extensions:
 2. **Real Lightning Network**: Integrate with actual LN nodes and gossip protocol
 3. **Advanced Analytics**: Add dashboards and analytics for route optimization patterns
 4. **Multi-Currency Support**: Extend to support multiple BSC tokens or other payment methods
-5. **API Rate Limiting**: Implement rate limiting for production use
-6. **Caching Layer**: Add Redis caching for frequently accessed routes
-7. **WebSocket Support**: Real-time job status updates
-8. **Mobile App**: Native mobile applications for iOS and Android
+5. **Caching Layer**: Add Redis caching for frequently accessed routes and graph data
+6. **WebSocket Support**: Real-time job status updates without polling
+7. **Mobile App**: Native mobile applications for iOS and Android
+8. **API Authentication**: Optional API key authentication for advanced users
+9. **Request Signing**: Cryptographic request signing for enhanced security
+10. **Distributed Rate Limiting**: Shared rate limit state across multiple server instances
 
 ## Contributing
 

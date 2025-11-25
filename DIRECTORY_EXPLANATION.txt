@@ -1,0 +1,1 @@
+This monorepo contains `backend/` (FastAPI with `core/` for blockchain/models, `services/` for annealer/payment/routing/jobs, plus `main.py`, `db.py`, `config.py`), `frontend/` (React+TypeScript Vite with `src/components/` UI, `api.ts`, `App.tsx`), and `api/` (Vercel serverless wrapper). Root has deployment configs and documentation.
